@@ -1,0 +1,23 @@
+# 构建产物
+build/
+app/build/
+.gradle/
+.cxx/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+
+# 签名与密钥
+keystore/
+*.jks
+*.keystore
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 交付产物（走 Releases，不入库）
+dist/*.apk
+keystore/keystore.properties

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        ComponentActivity + Compose 需要的主题。
+        - 用系统自带 NoActionBar 主题，不依赖 AppCompat / MDC 资源
+        - 显式关掉 windowActionBar / windowNoTitle，避免 ComponentActivity 构造时请求 ActionBar 失败
+    -->
+    <style name="Theme.CaptureJPG" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">#111827</item>
+        <item name="android:navigationBarColor">#111827</item>
+        <item name="android:windowBackground">#0B1220</item>
+    </style>
+</resources>
