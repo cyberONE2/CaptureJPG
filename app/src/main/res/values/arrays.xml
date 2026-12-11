@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- LSPosed 的注入范围由用户在管理器里勾选，这里不预设 -->
+    <!-- 2.3.0：抓包方式改为 VPN / 代理两种，不再需要 LSPosed 注入范围预设 -->
 </resources>

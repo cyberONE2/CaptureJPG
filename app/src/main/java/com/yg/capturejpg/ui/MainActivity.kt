@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
                 onOpenTarget = { openTarget() },
                 onRequestAllFiles = { requestAllFiles() },
                 onHasAllFiles = { hasAllFiles() },
+                onRequestVpn = { requestVpnPermission() },
             )
         }
 
@@ -154,7 +155,40 @@ class MainActivity : ComponentActivity() {
 
     private fun startCapture() {
         if (!hasOverlay()) requestOverlay()
+        if (Prefs.settings.value.captureMode == com.yg.capturejpg.core.CaptureMode.VPN) {
+            // VPN 模式：先确保拿到授权，授权结果在回调里继续启动
+            val prep = com.yg.capturejpg.vpn.VpnCaptureService.requestPermission(this)
+            if (prep != null) {
+                runCatching { vpnPermission.launch(prep) }.onFailure {
+                    Toast.makeText(this, "无法拉起 VPN 授权界面：${it.message}", Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+        }
         GrabService.start(this)
+    }
+
+    private val vpnPermission =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            if (r.resultCode == RESULT_OK) {
+                GrabService.start(this)
+            } else {
+                Toast.makeText(
+                    this,
+                    "没有获得 VPN 授权，抓包不会生效。可以再点一次「开始抓包」。",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+    /** 设置页 / 抓包页单独的「去授权」入口 */
+    private fun requestVpnPermission() {
+        val prep = com.yg.capturejpg.vpn.VpnCaptureService.requestPermission(this)
+        if (prep == null) {
+            Toast.makeText(this, "VPN 已授权", Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching { vpnPermission.launch(prep) }
     }
 
     /** Android 11+ 需要「所有文件访问权限」才能直接写 Download 这类目录 */

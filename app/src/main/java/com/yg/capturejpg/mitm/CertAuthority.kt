@@ -77,7 +77,7 @@ object CertAuthority {
         val leafCert = store.getCertificate(ALIAS_LEAF) as X509Certificate
 
         val forHost = if (leafCert.sanMatches(host)) leafCert
-        else DerCertSigner.sign(host, leafKey, leafCert.publicKey.encoded, caCert, caKey)
+        else DerCertSigner.sign(host, leafCert.publicKey.encoded, caCert, caKey)
 
         val serverStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
         serverStore.setKeyEntry("srv", leafKey, PASS.toCharArray(), arrayOf(forHost, caCert))
@@ -108,7 +108,6 @@ object DerCertSigner {
 
     fun sign(
         host: String,
-        subjectKey: PrivateKey,
         subjectPublicKeyDer: ByteArray,
         caCert: X509Certificate,
         caKey: PrivateKey
@@ -119,15 +118,40 @@ object DerCertSigner {
             utcTime(now - 86_400_000L),
             utcTime(now + 365L * 86_400_000L)
         )
-        val san = seq(tlv(0x82, host.toByteArray(Charsets.US_ASCII)))
-        val extensions = seq(
-            // basicConstraints: CA=FALSE
-            seq(oid("2.5.29.19"), mkBool(true), octetString(seq())),
-            // subjectAltName
-            seq(oid("2.5.29.17"), octetString(san)),
-            // keyUsage: digitalSignature
-            seq(oid("2.5.29.15"), mkBool(true), octetString(byteArrayOf(0x03, 0x02, 0x07, 0x80.toByte())))
+
+        // SAN：域名用 dNSName(0x82)，IP 字面量必须用 iPAddress(0x87) 形态，
+        // 否则连 IP 的 HTTPS 会因主机名不匹配握手失败。
+        val san = if (isIpLiteral(host)) {
+            seq(tlv(0x87, ipBytes(host)))
+        } else {
+            seq(tlv(0x82, host.toByteArray(Charsets.US_ASCII)))
+        }
+
+        val subjectKeyId = sha1OfSubjectKey(subjectPublicKeyDer)
+        val authorityKeyId = caCert.publicKey?.encoded?.let { sha1OfSubjectKey(it) }
+
+        val extList = ArrayList<ByteArray>(6)
+        // basicConstraints: CA=FALSE
+        extList.add(seq(oid("2.5.29.19"), mkBool(true), octetString(seq())))
+        // subjectAltName
+        extList.add(seq(oid("2.5.29.17"), octetString(san)))
+        // keyUsage: digitalSignature || keyEncipherment
+        extList.add(
+            seq(
+                oid("2.5.29.15"), mkBool(true),
+                octetString(byteArrayOf(0x03, 0x02, 0x05, 0xA0.toByte()))
+            )
         )
+        // extendedKeyUsage: serverAuth（部分严格校验器要求显式声明）
+        extList.add(seq(oid("2.5.29.37"), octetString(seq(oid("1.3.6.1.5.5.7.3.1")))))
+        // subjectKeyIdentifier / authorityKeyIdentifier
+        if (subjectKeyId != null) {
+            extList.add(seq(oid("2.5.29.14"), octetString(subjectKeyId)))
+        }
+        if (authorityKeyId != null) {
+            extList.add(seq(oid("2.5.29.35"), octetString(seq(tlv(0x80, authorityKeyId)))))
+        }
+        val extensions = seq(*extList.toTypedArray())
 
         val tbs = seq(
             explicitTag(0, integer(BigInteger.valueOf(2))),
@@ -152,6 +176,53 @@ object DerCertSigner {
         return CertificateFactory.getInstance("X.509")
             .generateCertificate(ByteArrayInputStream(certDer)) as X509Certificate
     }
+
+    private fun isIpLiteral(s: String): Boolean =
+        Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(s)
+
+    private fun ipBytes(s: String): ByteArray {
+        val p = s.split('.').map { it.toInt() and 0xFF }
+        return byteArrayOf(p[0].toByte(), p[1].toByte(), p[2].toByte(), p[3].toByte())
+    }
+
+    /** RFC 5280 推荐的 SKI：SHA-1(公钥 BIT STRING 内容) */
+    private fun sha1OfSubjectKey(spki: ByteArray): ByteArray? = runCatching {
+        // spki 是完整 SubjectPublicKeyInfo；SKI 只取最后的 BIT STRING 内容
+        val md = java.security.MessageDigest.getInstance("SHA-1")
+        md.digest(extractBitString(spki))
+    }.getOrNull()
+
+    private fun extractBitString(spki: ByteArray): ByteArray = runCatching {
+        var i = 0
+        if (spki[0].toInt() and 0xFF != 0x30) return spki
+        i = 1
+        var len = spki[i].toInt() and 0xFF
+        if (len and 0x80 != 0) {
+            val n = len and 0x7F
+            i += 1 + n
+        } else {
+            i += 1
+        }
+        // 现在指向 SEQUENCE 内容（算法标识 + BIT STRING）
+        // 跳过算法标识
+        if (spki[i].toInt() and 0xFF != 0x30) return spki
+        val algLen = spki[i + 1].toInt() and 0xFF
+        i += 2 + algLen
+        if (spki[i].toInt() and 0xFF != 0x03) return spki
+        var bitLen = spki[i + 1].toInt() and 0xFF
+        var off = i + 2
+        if (bitLen and 0x80 != 0) {
+            val n = bitLen and 0x7F
+            bitLen = 0
+            off = i + 2
+            for (k in 0 until n) {
+                bitLen = (bitLen shl 8) or (spki[off + k].toInt() and 0xFF)
+            }
+            off += n
+        }
+        // BIT STRING 首字节是 unused bits
+        spki.copyOfRange(off + 1, off + bitLen)
+    }.getOrDefault(spki)
 
     // ---------- DER 编码 ----------
 

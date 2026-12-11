@@ -1,17 +1,9 @@
 # ============================================================
-# 目标：让 R8 真正裁剪，把整个应用塞进一个 dex
-#
-# 为什么必须单 dex：
-#   APK 有 classes.dex / classes2.dex 时，系统创建 ContentProvider
-#   只保证 classes.dex 可用，随后立刻 call() ShizukuProvider。
-#   若 rikka.shizuku.Shizuku 在 classes2.dex → NoClassDefFoundError
-#   → binder 线程崩溃 → 进程死。表现就是「Shizuku 运行时才闪退」。
-#
-#   multiDexKeepProguard / multiDexKeepFile 在 AGP 8 + R8 下不生效
-#   （实测两类仍在 classes2.dex），所以只能走"单 dex"这条路。
+# 只做 dex 分配与压缩：不混淆、不裁剪、不优化。
+# 目标是避免 R8 把 Compose 运行时（大量反射 + 编译器生成代码）裁坏。
+# （早期版本为把 Shizuku 类钉进主 dex 才开 R8，相关代码在 2.3.0 已移除。）
 # ============================================================
 
-# 不混淆（保留类名，Xposed/LSPosed 反射依赖）
 -dontobfuscate
 
 # 允许裁剪，但保守优化
@@ -24,16 +16,11 @@
 # 应用自身（含 Compose UI、反射、JNI 回调）
 -keep class com.yg.capturejpg.** { *; }
 
-# Shizuku / Sui：provider 会在辅助 dex 就绪前被调用，且大量反射
--keep class rikka.shizuku.** { *; }
--keep class rikka.sui.** { *; }
--keep class moe.shizuku.** { *; }
+# VPN 抓包栈：TunStack / Ip / UdpForwarder 之间有大量内部调用与反射式回调
+-keep class com.yg.capturejpg.vpn.** { *; }
+-keep class com.yg.capturejpg.mitm.** { *; }
 
-# Xposed / LSPosed（模块入口靠 xposed_init 反射加载）
--keep class de.robv.android.xposed.** { *; }
--keep class com.yg.capturejpg.lsp.** { *; }
-
-# JNI 回调：native 层按名字调 onImage
+# 保留带 native 方法的类名（备用，当前版本不含 native 代码）
 -keepclasseswithmembernames class * {
     native <methods>;
 }
@@ -59,10 +46,7 @@
 }
 
 # ---------------- 警告抑制 ----------------
--dontwarn rikka.shizuku.**
--dontwarn rikka.sui.**
--dontwarn moe.shizuku.**
--dontwarn de.robv.android.xposed.**
+
 -dontwarn androidx.**
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.**

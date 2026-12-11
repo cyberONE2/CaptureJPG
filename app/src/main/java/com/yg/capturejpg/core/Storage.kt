@@ -67,37 +67,6 @@ object Storage {
         ctx = context.applicationContext
         resolveDir()
         loadMeta()
-        exportConfigForModule()
-    }
-
-    /**
-     * 把 LSPosed 模块要用的配置导出成一个简单的 key=value 文件。
-     *
-     * 模块跑在目标 App 的进程里，读不到本 App 的 SharedPreferences，
-     * 也不该为了读配置去执行 su（会弹授权、而且异步拿不到）。
-     * 所以由主 App 主动写到公共目录，模块直接读文件。
-     *
-     * 文件：<保存目录>/_lsp_config.txt
-     */
-    fun exportConfigForModule() {
-        runCatching {
-            val s = Prefs.settings.value
-            val lines = listOf(
-                // saveDir 让模块知道实际保存到哪里（它读不到 SharedPreferences）
-                "saveDir=${effectivePath()}",
-                "maxBytes=${s.maxBytes}",
-                "minBytes=${s.minBytes}",
-                "skipThumbs=${s.skipThumbs}",
-                "format=${s.format.name}",
-                "captureEnabled=${s.captureEnabled}",
-                // 要抓的图片类型（逗号分隔）
-                "imageTypes=${s.enabledTypes.joinToString(",") { it.name }}",
-                "captureMode=${s.captureMode.name}",
-                "hostFilter=${s.hostFilter.name}",
-                "customHosts=${s.customHosts.replace("\n", ",")}"
-            )
-            File(currentDir(), "_lsp_config.txt").writeText(lines.joinToString("\n"))
-        }
     }
 
     /** 只解析目录路径，不触发搬迁或重扫 */
@@ -865,9 +834,9 @@ object Storage {
     private fun seqOf(n: String): Int = n.substringBefore('_').toIntOrNull() ?: 0
 
     /**
-     * LSP 模块写进来的文件名是 `<毫秒时间戳>_lsp_xxx.jpg`，没有 4 位序号。
-     * 这里把它们按时间顺序排进去，并统一重编号成 `0001_xxx.jpg`，
-     * 和代理方式抓的图放在同一条时间线上。
+     * 旧 LSPosed 模式写进来的文件名是 `<毫秒时间戳>_lsp_xxx.jpg`（没有 4 位序号）。
+     * 这里把它们按时间顺序排进去，统一重编号成 `0001_xxx.jpg`，
+     * 让老用户升级后已有的图片顺序不乱。
      */
     fun normalizeOrder() {
         synchronized(entries) {

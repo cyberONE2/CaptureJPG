@@ -105,6 +105,8 @@ import com.yg.capturejpg.core.SaveFormat
 import com.yg.capturejpg.core.Storage
 import com.yg.capturejpg.core.XkwShot
 import com.yg.capturejpg.mitm.CertSetup
+import com.yg.capturejpg.vpn.VpnCaptureService
+import android.net.VpnService
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -140,7 +142,8 @@ fun GrabApp(
     onClearAll: () -> Unit,
     onOpenTarget: () -> Unit,
     onRequestAllFiles: () -> Unit,
-    onHasAllFiles: () -> Boolean
+    onHasAllFiles: () -> Boolean,
+    onRequestVpn: () -> Unit
 ) {
     GrabTheme {
         val tabs = listOf("抓包", "预览", "导出", "设置")
@@ -183,7 +186,7 @@ fun GrabApp(
                     when (page) {
                         0 -> CaptureScreen(
                             onStart, onStop, onRequestOverlay, onRefreshPriv, onOpenTarget,
-                            onRequestAllFiles, onHasAllFiles
+                            onRequestAllFiles, onHasAllFiles, onRequestVpn
                         )
                         1 -> PreviewScreen()
                         2 -> ExportScreen(ctx, onReadClipboard, onBuildPdf, onSharePdf, onClearAll)
@@ -205,7 +208,8 @@ private fun CaptureScreen(
     onRefreshPriv: () -> Unit,
     onOpenTarget: () -> Unit,
     onRequestAllFiles: () -> Unit,
-    onHasAllFiles: () -> Boolean
+    onHasAllFiles: () -> Boolean,
+    onRequestVpn: () -> Unit
 ) {
     // 首次进入时把启动断点日志并入运行日志（只做一次）
     val bootMerged = remember { mutableStateOf(false) }
@@ -300,21 +304,76 @@ private fun CaptureScreen(
                     }
                 }
 
-                if (settings.captureMode == CaptureMode.LSPOSED) {
+                if (settings.captureMode == CaptureMode.VPN) {
+                    // ---- VPN 授权状态 ----
+                    val ctx = LocalContext.current
+                    val hasVpnPermission = remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        hasVpnPermission.value =
+                            VpnService.prepare(ctx) == null
+                    }
+                    val settings2 = Prefs.settings.value
+
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF0F172A))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (hasVpnPermission.value) "● VPN 已授权" else "● 还没有 VPN 授权",
+                            color = if (hasVpnPermission.value) Color(0xFF4ADE80) else Color(0xFFF59E0B),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = onRequestVpn) {
+                            Text(
+                                if (hasVpnPermission.value) "重新授权" else "去授权",
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    Text(
+                        "开始抓包时系统会弹一次「VPN 连接请求」，允许后全部流量走本地隧道，" +
+                            "不需要 root、不需要装证书到系统、不需要重启目标应用。",
+                        color = Color(0xFF64748B),
+                        fontSize = 10.sp
+                    )
+
                     OutlinedTextField(
-                        value = settings.lspTargets,
-                        onValueChange = { v -> Prefs.update { it.copy(lspTargets = v) } },
+                        value = settings2.vpnApps,
+                        onValueChange = { v -> Prefs.update { it.copy(vpnApps = v) } },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("目标应用包名（逗号分隔）", fontSize = 11.sp) },
+                        label = { Text("只抓这些应用（包名，逗号分隔；留空 = 全部）", fontSize = 11.sp) },
                         placeholder = { Text("com.xingin.xhs, com.zhihu.android", fontSize = 11.sp) },
                         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
                         shape = RoundedCornerShape(8.dp)
                     )
-                    Text(
-                        "还需在 LSPosed 管理器里启用本模块并勾选目标应用",
-                        color = Color(0xFFF59E0B),
-                        fontSize = 10.sp
-                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                VpnCaptureService.stop(ctx)
+                                Toast.makeText(ctx, "VPN 已断开", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("断开 VPN", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                val d = com.yg.capturejpg.vpn.VpnCaptureService.lastError
+                                Toast.makeText(
+                                    ctx,
+                                    if (d.isBlank()) "当前无错误" else d,
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("最近错误", fontSize = 12.sp) }
+                    }
                 }
             }
         }
@@ -461,7 +520,9 @@ private fun CaptureScreen(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                if (running) "停止抓包" else "开始抓包并启动应用",
+                if (running) "停止抓包"
+                else if (settings.captureMode == CaptureMode.VPN) "开始抓包（启用 VPN）"
+                else "开始抓包并启动应用",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -543,8 +604,15 @@ private fun CaptureScreen(
                 InfoRow("最小体积", "${settings.minSizeKb} KB")
                 InfoRow("抓取目标应用范围", settings.hostFilter.label)
                 InfoRow("图片类型", settings.enabledTypes.sortedBy { it.ordinal }.joinToString("/") { it.label })
-                InfoRow("端口", "127.0.0.1:${settings.proxyPort}")
-                InfoRow("HTTPS", if (settings.captureHttps) "解密抓取" else "仅隧道")
+                if (settings.captureMode == CaptureMode.VPN) {
+                    InfoRow("隧道", "10.66.66.2/32 · MTU 1500")
+                    InfoRow("解密", "内置 CA（仅本隧道生效）")
+                    InfoRow("DNS", "经隧道转发到系统 DNS")
+                    InfoRow("应用范围", settings.vpnApps.ifBlank { "全部应用" })
+                } else {
+                    InfoRow("端口", "127.0.0.1:${settings.proxyPort}")
+                    InfoRow("HTTPS", if (settings.captureHttps) "解密抓取" else "仅隧道")
+                }
             }
         }
 
@@ -1677,25 +1745,54 @@ private fun SettingsScreen(onRequestAllFiles: () -> Unit) {
         SwitchRow("丢弃缩略图/图标", "按路径关键字过滤 logo、icon、banner 等", s.skipThumbs) { v ->
             Prefs.update { it.copy(skipThumbs = v) }
         }
-        SwitchRow("解密 HTTPS", "需要先点上面的「装证书」或本页底部按钮", s.captureHttps) { v ->
-            Prefs.update { it.copy(captureHttps = v) }
-        }
-        SwitchRow("自动设置系统代理", "需要 root", s.useSystemProxy) { v ->
-            Prefs.update { it.copy(useSystemProxy = v) }
-        }
+        if (s.captureMode == CaptureMode.VPN) {
+            SectionTitle("VPN")
+            Text(
+                "开启后系统流量全部走本地隧道：HTTPS 用内置 CA 解密抓图，" +
+                    "每组连接都独立处理，某个应用固定证书只影响它自己。",
+                color = Color(0xFF64748B),
+                fontSize = 11.sp
+            )
+            OutlinedTextField(
+                value = s.vpnApps,
+                onValueChange = { v -> Prefs.update { it.copy(vpnApps = v.trim()) } },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("只抓这些应用（包名，逗号分隔；留空 = 全部）", fontSize = 12.sp) },
+                placeholder = { Text("com.xingin.xhs", fontSize = 12.sp) },
+                shape = RoundedCornerShape(10.dp)
+            )
+            Text(
+                "已加入直通（不解密）的域名：${s.pinnedHosts.ifBlank { "无" }}",
+                color = Color(0xFF64748B),
+                fontSize = 11.sp
+            )
+            if (s.pinnedHosts.isNotBlank()) {
+                OutlinedButton(
+                    onClick = { Prefs.update { it.copy(pinnedHosts = "") } },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("清空直通名单", fontSize = 12.sp) }
+            }
+        } else {
+            SwitchRow("解密 HTTPS", "需要先点上面的「装证书」或本页底部按钮", s.captureHttps) { v ->
+                Prefs.update { it.copy(captureHttps = v) }
+            }
+            SwitchRow("自动设置系统代理", "需要 root", s.useSystemProxy) { v ->
+                Prefs.update { it.copy(useSystemProxy = v) }
+            }
 
-        Text("代理端口", color = Soft, fontSize = 12.sp)
-        OutlinedTextField(
-            value = s.proxyPort.toString(),
-            onValueChange = { v -> v.filter { it.isDigit() }.take(5).toIntOrNull()
-                ?.takeIf { it in 1024..65535 }
-                ?.let { p -> Prefs.update { it.copy(proxyPort = p) } } },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            suffix = { Text("端口", color = Soft, fontSize = 12.sp) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            shape = RoundedCornerShape(10.dp)
-        )
+            Text("代理端口", color = Soft, fontSize = 12.sp)
+            OutlinedTextField(
+                value = s.proxyPort.toString(),
+                onValueChange = { v -> v.filter { it.isDigit() }.take(5).toIntOrNull()
+                    ?.takeIf { it in 1024..65535 }
+                    ?.let { p -> Prefs.update { it.copy(proxyPort = p) } } },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                suffix = { Text("端口", color = Soft, fontSize = 12.sp) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
 
         SectionTitle("目标应用")
         Text(
