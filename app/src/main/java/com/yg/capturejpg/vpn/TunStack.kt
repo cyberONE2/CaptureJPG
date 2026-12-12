@@ -253,12 +253,32 @@ class TunStack(
 
     private val conns = java.util.concurrent.ConcurrentHashMap<ConnKey, TcpConn>()
 
-    /** 并发连接上限，防止异常流量把线程数撑爆 */
-    private val maxConn = 200
+    /**
+     * 并发连接上限。
+     *
+     * 旧值 200 太小：现代 App 首屏动辄几十个连接，加上 keep-alive 复用，
+     * 很容易顶满；顶满后所有新 SYN 都被 RST —— 表现为**整机断网**。
+     * 这里放宽到 800，并配合「先回收空闲连接再拒绝」策略。
+     */
+    private val maxConn = 800
 
     private val rnd = java.util.Random()
 
     fun activeCount(): Int = conns.size
+
+    /** 回收空闲连接：按最后活跃时间排序，释放最老的 1/4 */
+    private fun reclaimIdleConnections() {
+        val now = System.currentTimeMillis()
+        val victims = conns.values
+            .filter { now - it.lastActiveAt > 30_000 }
+            .sortedBy { it.lastActiveAt }
+            .take(maxOf(1, conns.size / 4))
+        for (c in victims) {
+            c.abort()
+            conns.remove(c.key)
+        }
+        if (victims.isNotEmpty()) log("回收 ${victims.size} 条空闲连接")
+    }
 
     fun shutdown() {
         conns.values.forEach { it.abort() }
@@ -291,8 +311,13 @@ class TunStack(
         if (tcp.flags and Ip.SYN != 0 && tcp.flags and Ip.ACK == 0) {
             if (conns.containsKey(key)) return
             if (conns.size >= maxConn) {
-                sendRst(ip.srcIp, tcp.srcPort, ip.dstIp, tcp.dstPort, 0, tcp.seq + 1)
-                return
+                // 先尝试回收空闲连接；回收不到才拒绝
+                reclaimIdleConnections()
+                if (conns.size >= maxConn) {
+                    log("连接数达到上限 $maxConn，拒绝 ${Ip.ipToString(ip.dstIp)}:${tcp.dstPort}")
+                    sendRst(ip.srcIp, tcp.srcPort, ip.dstIp, tcp.dstPort, 0, tcp.seq + 1)
+                    return
+                }
             }
             val isn = (rnd.nextInt().toLong() and 0xFFFFFFFFL)
             val conn = TcpConn(key, isn, tcp.seq, Ip.RCV_WINDOW, tcp.mss)

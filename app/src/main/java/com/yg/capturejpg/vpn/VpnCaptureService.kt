@@ -85,10 +85,19 @@ class VpnCaptureService : VpnService() {
     private var stack: TunStack? = null
     private var udp: UdpForwarder? = null
     private var overlay: com.yg.capturejpg.ui.OverlayController? = null
+    /**
+     * 中继线程池。
+     *
+     * 用有界队列 + 足够大的上限：每条连接一个阻塞线程（TLS 握手与 HTTP 解析都是阻塞式），
+     * 但绝不能像 SynchronousQueue 那样一满就抛异常静默丢连接。
+     */
     private val relayPool = java.util.concurrent.ThreadPoolExecutor(
-        0, 48, 30, java.util.concurrent.TimeUnit.SECONDS,
-        java.util.concurrent.SynchronousQueue()
-    ) { r -> Thread(r, "xkw-vpn-relay").apply { isDaemon = true } }
+        8, 256, 30, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue(512)
+    ) { r -> Thread(r, "xkw-vpn-relay").apply { isDaemon = true } }.apply {
+        allowCoreThreadTimeOut(true)
+        rejectedExecutionHandler = java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pumpJob: kotlinx.coroutines.Job? = null
@@ -130,6 +139,7 @@ class VpnCaptureService : VpnService() {
             .addAddress(TUN_IP, 32)
             .addRoute("0.0.0.0", 0)
             .addDnsServer(TUN_DNS)
+
 
         // 「只抓指定应用」：把这些包名加入白名单。
         //
@@ -181,6 +191,7 @@ class VpnCaptureService : VpnService() {
         udp = UdpForwarder(
             ctx = this,
             stackProvider = { stack },
+            localIp = localIp,
             virtualDnsIp = dnsIp,
             log = { line -> App.state.appendLog(line) }
         )
@@ -250,16 +261,38 @@ class VpnCaptureService : VpnService() {
     // ---------------- TUN 读写 ----------------
 
     private fun readLoop() {
-        val buf = ByteArray(MTU + 2048)
+        val buf = ByteArray(MTU + 4096)
         val ins = tunIn ?: return
+        var failStreak = 0
         while (running) {
-            val n = runCatching { ins.read(buf) }.getOrElse { -1 }
-            if (n <= 0) {
-                if (n < 0) break
+            val n = try {
+                ins.read(buf)
+            } catch (t: Throwable) {
+                if (!running) break
+                -1
+            }
+            if (n < 0) break
+            if (n == 0) continue
+
+            // TUN 读出的是完整 IP 报文；长度不足 20 的直接丢弃
+            if (n < 20) continue
+            val total = ((buf[2].toInt() and 0xFF) shl 8) or (buf[3].toInt() and 0xFF)
+            if (total !in 20..n) {
+                // IP 头长度字段不对：单包丢弃，不要中断整个读循环
                 continue
             }
-            runCatching { stack?.handlePacket(buf, n) }.onFailure {
-                lastError = "解析报文失败：${it.message}"
+
+            try {
+                stack?.handlePacket(buf, total)
+                failStreak = 0
+            } catch (t: Throwable) {
+                failStreak++
+                lastError = "解析报文失败：${t.javaClass.simpleName} ${t.message ?: ""}"
+                if (failStreak >= 20) {
+                    App.state.appendLog("连续 $failStreak 次解析失败，停止 VPN 以免持续断网")
+                    stopVpn()
+                    return
+                }
             }
         }
         if (running) {

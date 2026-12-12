@@ -28,8 +28,8 @@ android {
         // 这两个 keep 配置文件已删除（早期版本遗留）。
         minSdk = 26
         targetSdk = 34
-        versionCode = 49
-        versionName = "2.3.0"
+        versionCode = 50
+        versionName = "2.3.1"
     }
 
     signingConfigs {
