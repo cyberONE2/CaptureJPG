@@ -143,7 +143,8 @@ fun GrabApp(
     onOpenTarget: () -> Unit,
     onRequestAllFiles: () -> Unit,
     onHasAllFiles: () -> Boolean,
-    onRequestVpn: () -> Unit
+    onRequestVpn: () -> Unit,
+    onFixProxy: () -> Unit
 ) {
     GrabTheme {
         val tabs = listOf("抓包", "预览", "导出", "设置")
@@ -186,7 +187,7 @@ fun GrabApp(
                     when (page) {
                         0 -> CaptureScreen(
                             onStart, onStop, onRequestOverlay, onRefreshPriv, onOpenTarget,
-                            onRequestAllFiles, onHasAllFiles, onRequestVpn
+                            onRequestAllFiles, onHasAllFiles, onRequestVpn, onFixProxy
                         )
                         1 -> PreviewScreen()
                         2 -> ExportScreen(ctx, onReadClipboard, onBuildPdf, onSharePdf, onClearAll)
@@ -209,7 +210,8 @@ private fun CaptureScreen(
     onOpenTarget: () -> Unit,
     onRequestAllFiles: () -> Unit,
     onHasAllFiles: () -> Boolean,
-    onRequestVpn: () -> Unit
+    onRequestVpn: () -> Unit,
+    onFixProxy: () -> Unit
 ) {
     // 首次进入时把启动断点日志并入运行日志（只做一次）
     val bootMerged = remember { mutableStateOf(false) }
@@ -564,6 +566,46 @@ private fun CaptureScreen(
             }
             OutlinedButton(onClick = onOpenTarget, modifier = Modifier.weight(1f)) {
                 Text("打开目标应用", fontSize = 13.sp)
+            }
+        }
+
+        // 代理方式会改系统全局代理；万一进程被杀没恢复，这里可以一键清掉
+        if (settings.captureMode == CaptureMode.PROXY) {
+            val curProxy = remember { mutableStateOf("") }
+            LaunchedEffect(running) {
+                curProxy.value = runCatching { com.yg.capturejpg.core.SystemProxy.currentValue() }.getOrDefault("")
+            }
+            val leftover = curProxy.value.trim().let {
+                it.isNotBlank() && it != "null" && it != ":0"
+            }
+            if (leftover || com.yg.capturejpg.core.SystemProxy.isApplied()) {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF3B2A12))) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "系统代理当前指向 ${curProxy.value.trim()}",
+                            color = Color(0xFFF59E0B),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "代理进程没在运行时，这个设置会让微信 / 小程序等走系统代理的应用连不上网。点下面一键还原。",
+                            color = Color(0xFFD6C3A5),
+                            fontSize = 10.sp
+                        )
+                        Button(
+                            onClick = {
+                                onFixProxy()
+                                curProxy.value = runCatching {
+                                    com.yg.capturejpg.core.SystemProxy.currentValue()
+                                }.getOrDefault("")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
+                        ) {
+                            Text("修复系统代理（还原网络）", fontSize = 13.sp, color = Color(0xFF0B1220))
+                        }
+                    }
+                }
             }
         }
 
@@ -1773,6 +1815,31 @@ private fun SettingsScreen(onRequestAllFiles: () -> Unit) {
                 ) { Text("清空直通名单", fontSize = 12.sp) }
             }
         } else {
+            SectionTitle("系统代理")
+            val curProxy = remember { mutableStateOf("") }
+            LaunchedEffect(Unit) {
+                curProxy.value = runCatching { com.yg.capturejpg.core.SystemProxy.currentValue() }.getOrDefault("")
+            }
+            Text(
+                "当前系统代理：${curProxy.value.trim().ifBlank { "（无）" }}",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp
+            )
+            Text(
+                "代理方式会改 global http_proxy。正常情况下停止抓包会还原；" +
+                    "如果进程被划掉导致某几个 App 不能联网，点下面一键清除。",
+                color = Color(0xFF64748B),
+                fontSize = 11.sp
+            )
+            OutlinedButton(
+                onClick = {
+                    runCatching { com.yg.capturejpg.core.SystemProxy.forceClear() }
+                    curProxy.value = runCatching {
+                        com.yg.capturejpg.core.SystemProxy.currentValue()
+                    }.getOrDefault("")
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("清除残留的系统代理", fontSize = 12.sp) }
             SwitchRow("解密 HTTPS", "需要先点上面的「装证书」或本页底部按钮", s.captureHttps) { v ->
                 Prefs.update { it.copy(captureHttps = v) }
             }

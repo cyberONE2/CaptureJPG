@@ -94,15 +94,13 @@ object PrivilegeManager {
 
     // ---------------- 具体特权动作 ----------------
 
-    fun setSystemProxy(port: Int): Boolean {
-        val out = shell("settings put global http_proxy 127.0.0.1:$port; settings get global http_proxy")
-        return out.contains(":$port")
-    }
+    /**
+     * 设置系统代理。走 [SystemProxy]，会先记下原始值并落盘标记，
+     * 保证停止/被杀之后能恢复原样（之前的实现只写不记，代理会永久留在系统里）。
+     */
+    fun setSystemProxy(port: Int): Boolean = SystemProxy.apply(port)
 
-    fun clearSystemProxy(): Boolean {
-        val out = shell("settings put global http_proxy :0; settings get global http_proxy")
-        return out.isBlank() || out.contains(":0") || out.contains("null")
-    }
+    fun clearSystemProxy(): Boolean = SystemProxy.restore()
 
     fun forceStop(pkg: String): Boolean =
         shell("am force-stop $pkg && echo OK").contains("OK")

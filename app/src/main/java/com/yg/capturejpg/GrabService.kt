@@ -13,6 +13,7 @@ import com.yg.capturejpg.core.CaptureMode
 import com.yg.capturejpg.core.Prefs
 import com.yg.capturejpg.core.PrivilegeManager
 import com.yg.capturejpg.core.Storage
+import com.yg.capturejpg.core.SystemProxy
 import com.yg.capturejpg.mitm.CertSetup
 import com.yg.capturejpg.mitm.ProxyServer
 import com.yg.capturejpg.ui.MainActivity
@@ -44,6 +45,10 @@ class GrabService : Service() {
 
         private const val CH_ID = "xkw_grab"
         private const val NOTI_ID = 4101
+
+        /** 代理是否确实在跑（App 启动时的兜底恢复要判断这个） */
+        @Volatile var proxyRunning = false
+            private set
 
         /** 统一入口：按当前模式决定启哪个服务 */
         fun start(ctx: Context) {
@@ -147,12 +152,16 @@ class GrabService : Service() {
             if (settings.useSystemProxy) {
                 val ok = PrivilegeManager.setSystemProxy(settings.proxyPort)
                 App.state.appendLog(
-                    if (ok) "系统代理已指向 127.0.0.1:${settings.proxyPort}"
+                    if (ok) "系统代理已指向 127.0.0.1:${settings.proxyPort}（已记录原值，停止时会还原）"
                     else "系统代理未设置成功（未获得 root），请手动设代理"
                 )
+                if (!ok) {
+                    App.state.appendLog("提示：如果系统里已经残留了 127.0.0.1:${settings.proxyPort} 代理，可到「设置 → 修复系统代理」清掉")
+                }
             }
 
             attachOverlay()
+            proxyRunning = true
             App.state.setRunning(true)
             updateNotification()
 
@@ -189,11 +198,11 @@ class GrabService : Service() {
         overlay = null
         runCatching { proxy?.stop() }
         proxy = null
-        if (Prefs.settings.value.useSystemProxy &&
-            Prefs.settings.value.captureMode != CaptureMode.VPN
-        ) {
-            PrivilegeManager.clearSystemProxy()
-        }
+        proxyRunning = false
+
+        // 只要本应用动过系统代理就必须还原 —— 不能用「当前 useSystemProxy 是否为 true」
+        // 来当条件：用户可能中途把这个开关关了，而代理还留在系统里。
+        restoreSystemProxyIfNeeded()
 
         App.state.setRunning(false)
         App.state.appendLog("抓包已停止")
@@ -204,8 +213,35 @@ class GrabService : Service() {
     override fun onDestroy() {
         runCatching { overlay?.hide() }
         runCatching { proxy?.stop() }
+        proxyRunning = false
+        // 进程被系统回收前最后一道还原（如果 stop 正常走过，这里已经是空操作）
+        restoreSystemProxyIfNeeded()
         scope.cancel()
         super.onDestroy()
+    }
+
+    /** 从最近任务里划掉 App 时也要还原代理 */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // 任务卡被划掉时走到这里：立刻停代理 + 还原系统代理
+        proxyRunning = false
+        runCatching { proxy?.stop() }
+        proxy = null
+        restoreSystemProxyIfNeeded()
+        // 任务被划掉后服务本身也停掉，避免留下半死不活的状态
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun restoreSystemProxyIfNeeded() {
+        runCatching {
+            // 只在「确认是本应用设过代理」时才还原。
+            // 不能凭 isLoopbackProxy() 就清 —— 用户可能同时开着 Clash / v2ray 等
+            // 自己的 127.0.0.1 代理，那种情况清掉会误伤。
+            if (SystemProxy.isApplied()) {
+                SystemProxy.restore()
+                App.state.appendLog("系统代理已还原")
+            }
+        }
     }
 
     // ---------------- 通知 ----------------

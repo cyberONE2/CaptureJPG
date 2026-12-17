@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
                 onRequestAllFiles = { requestAllFiles() },
                 onHasAllFiles = { hasAllFiles() },
                 onRequestVpn = { requestVpnPermission() },
+                onFixProxy = { fixSystemProxy() },
             )
         }
 
@@ -180,6 +181,32 @@ class MainActivity : ComponentActivity() {
                 ).show()
             }
         }
+
+    /**
+     * 一键还原系统代理：清掉 global http_proxy 并（如果本应用记过原值）还原原值。
+     * 用于代理进程被杀后残留导致某些应用不能联网的情况。
+     */
+    private fun fixSystemProxy() {
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (com.yg.capturejpg.core.SystemProxy.isApplied()) {
+                        com.yg.capturejpg.core.SystemProxy.restore()
+                    } else {
+                        com.yg.capturejpg.core.SystemProxy.forceClear()
+                    }
+                }.getOrDefault(false)
+            }
+            com.yg.capturejpg.App.state.appendLog(
+                if (ok) "系统代理已还原" else "系统代理还原失败（需要 root 权限）"
+            )
+            Toast.makeText(
+                this@MainActivity,
+                if (ok) "系统代理已还原，网络恢复正常" else "还原失败，需要 root 权限",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 
     /** 设置页 / 抓包页单独的「去授权」入口 */
     private fun requestVpnPermission() {

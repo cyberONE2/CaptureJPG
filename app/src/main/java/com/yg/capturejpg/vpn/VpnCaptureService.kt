@@ -127,6 +127,8 @@ class VpnCaptureService : VpnService() {
         startForeground(NOTI_ID, buildNotification("正在建立 VPN…"))
 
         val settings = Prefs.settings.value
+        // 切到 VPN 模式时，如果之前用代理方式留下过系统代理，先还原掉
+        runCatching { if (com.yg.capturejpg.core.SystemProxy.isApplied()) com.yg.capturejpg.core.SystemProxy.restore() }
         Storage.switchToConfiguredDir(relocate = true)
         App.state.resetStats()
         CapturePolicy.resetStats()
