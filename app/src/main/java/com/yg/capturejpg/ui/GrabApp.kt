@@ -1864,9 +1864,27 @@ private fun SettingsScreen(onRequestAllFiles: () -> Unit) {
             color = Color(0xFF94A3B8),
             fontSize = 12.sp
         )
+        val cloneProxy = remember { mutableStateOf("") }
+        LaunchedEffect(Unit) {
+            cloneProxy.value = runCatching {
+                com.yg.capturejpg.core.SystemProxy.listUsers()
+                    .filter { it != 0 }
+                    .joinToString("  ") { u ->
+                        "用户$u=" + com.yg.capturejpg.core.SystemProxy.currentValue(u)
+                            .trim().ifBlank { "无" }
+                    }
+            }.getOrDefault("")
+        }
+        if (cloneProxy.value.isNotBlank()) {
+            Text(
+                "分身用户代理：${cloneProxy.value}",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp
+            )
+        }
         Text(
-            "代理方式会改 global http_proxy。正常情况下停止抓包会还原；" +
-                "如果进程被划掉导致某几个 App 不能联网，点下面一键清除。",
+            "代理方式会改 global http_proxy（主用户 + 应用分身/多用户一起写）。" +
+                "正常情况下停止抓包会还原；如果进程被划掉导致某几个 App 不能联网，点下面一键清除。",
             color = Color(0xFF64748B),
             fontSize = 11.sp
         )

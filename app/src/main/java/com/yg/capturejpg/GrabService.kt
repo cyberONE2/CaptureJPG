@@ -130,11 +130,20 @@ class GrabService : Service() {
 
             if (settings.useSystemProxy) {
                 val ok = PrivilegeManager.setSystemProxy(settings.proxyPort)
-                App.state.appendLog(
-                    if (ok) "系统代理已指向 127.0.0.1:${settings.proxyPort}（已记录原值，停止时会还原）"
-                    else "系统代理未设置成功（未获得 root），请手动设代理"
-                )
-                if (!ok) {
+                if (ok) {
+                    val users = SystemProxy.verifiedUsers(settings.proxyPort)
+                    val extra = users.filter { it != 0 }
+                    App.state.appendLog(
+                        "系统代理已指向 127.0.0.1:${settings.proxyPort}" +
+                            "（用户 ${users.joinToString("/")}，已记录原值，停止时会还原）"
+                    )
+                    if (extra.isNotEmpty()) {
+                        App.state.appendLog("已同时写入分身/多用户：用户 ${extra.joinToString("/")}")
+                    } else {
+                        App.state.appendLog("未发现分身/多用户（只写入了主用户 0）")
+                    }
+                } else {
+                    App.state.appendLog("系统代理未设置成功（未获得 root），请手动设代理")
                     App.state.appendLog("提示：如果系统里已经残留了 127.0.0.1:${settings.proxyPort} 代理，可到「设置 → 修复系统代理」清掉")
                 }
             }

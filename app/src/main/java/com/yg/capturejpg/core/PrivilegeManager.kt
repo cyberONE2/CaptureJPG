@@ -105,6 +105,39 @@ object PrivilegeManager {
     fun forceStop(pkg: String): Boolean =
         shell("am force-stop $pkg && echo OK").contains("OK")
 
-    fun launch(pkg: String): Boolean =
-        shell("monkey -p $pkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 && echo OK").contains("OK")
+    /**
+     * 启动目标应用的首页。
+     *
+     * 这里**不用 monkey**：monkey 在初始化/收尾时会注入 rotation 事件
+     * （freezeRotation / thawRotation），实测会把系统的「锁定屏幕方向」关掉。
+     * 改用 `am start` + `cmd package resolve-activity` 拿到 launcher Activity 后启动，
+     * 不会触碰屏幕方向。
+     */
+    fun launch(pkg: String): Boolean {
+        // 先问系统这个包默认的 launcher Activity 是哪个
+        val resolved = shell(
+            "cmd package resolve-activity --brief -a android.intent.action.MAIN " +
+                "-c android.intent.category.LAUNCHER $pkg 2>/dev/null"
+        ).trim()
+        var component = resolved.lines().map { it.trim() }
+            .lastOrNull { it.contains("/") && !it.startsWith("priority") && !it.startsWith("No") }
+            ?: ""
+        if (component.isBlank()) {
+            component = shell(
+                "pm dump $pkg 2>/dev/null | grep -m1 -A2 'android.intent.action.MAIN' | head -1"
+            ).trim()
+        }
+        if (component.isNotBlank()) {
+            val out = shell(
+                "am start -n $component -a android.intent.action.MAIN " +
+                    "-c android.intent.category.LAUNCHER >/dev/null 2>&1 && echo OK"
+            )
+            if (out.contains("OK")) return true
+        }
+        // 再退一步：让系统按包名自行解析 launcher intent
+        return shell(
+            "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
+                "-p $pkg >/dev/null 2>&1 && echo OK"
+        ).contains("OK")
+    }
 }
