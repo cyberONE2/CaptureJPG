@@ -18,7 +18,7 @@ import javax.net.ssl.SSLSocketFactory
  *   App --(代理 127.0.0.1:port)--> 本代理 --(真实 TLS)--> 服务器
  *
  * HTTPS 先 CONNECT，回 200 后按 CONNECT 里的域名动态签发证书解密；
- * 解密后的报文交给 [MitmEngine] 处理（与 VPN 模式共用同一套逻辑）。
+ * 解密后的报文交给 [MitmEngine] 处理。
  *
  * 与旧版的差别（都是「只能抓到部分图片」的直接原因）：
  * - 不再「握手失败就永久拉黑域名」，改成**有限次失败后才直通**，

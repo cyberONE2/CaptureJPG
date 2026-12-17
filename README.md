@@ -1,31 +1,29 @@
 # 应用抓包JPG
 
-Android 图片抓取工具：从任意 App 的 HTTPS 流量中提取图片，支持预览、裁剪、排序，一键合成无损 PDF。
+Android 图片抓取工具：从任意 App 的 HTTPS 流量中提取图片，支持预览、多选、批量裁剪/编辑、排序，一键合成无损 PDF。
 
-> 包名 `com.yg.capturejpg` · 应用名「应用抓包JPG」· 当前版本 2.3.0
+> 包名 `com.yg.capturejpg` · 应用名「应用抓包JPG」· 当前版本 2.4.0
 
 ## 功能
 
-**两种抓取方式**
+**抓取方式**
 
 | 方式 | 原理 | 需要 |
 |---|---|---|
-| **VPN 方式**（默认） | 系统级 VPN 接管流量，内置 tun2socks + 内置 CA 解密 HTTPS | 一次 VPN 授权，无需 root / LSPosed |
 | **代理方式（MITM）** | 本地 HTTP 代理 + 按域名动态签发证书 | root 自动设代理（或手动配代理） |
 
-**VPN 方式**（2.3.0 起取代原 LSPosed 模块方式）
-
-- 不需要 root、不需要 LSPosed、不需要把 CA 装进系统证书库
-- 不需要重启目标应用；停止后网络立即还原
-- 每条连接独立判断：某个 App 固定了证书，只影响它自己，不会牵连整台设备
-- 同时处理 TCP（HTTP/HTTPS）与 UDP（DNS 走真实上游；QUIC 回 ICMP 让 App 自动降级到 TCP）
-- 可只抓指定包名（应用白名单），其余应用完全不走隧道
+- 本地 HTTP 代理监听 `127.0.0.1:<port>`，可选自动写入系统全局代理
+- 按 CONNECT 里的域名现场签发证书解密 HTTPS，不依赖系统的固定证书
+- 支持 HTTP/1.1、Content-Length / chunked / 读到关闭、Range(206)
+- 停止抓包、App 被划掉或被杀进程时自动还原系统代理
 
 **图片处理**
 
 - 全屏预览、双指缩放、左右滑动
-- 多选删除、手动排序
-- 裁剪、白块遮罩、涂白
+- 缩略图右上角常驻多选框，无需进入「多选模式」
+- 多选后可批量：**删除 / 批量裁剪 / 批量编辑**
+- 单张编辑：裁剪、白块遮罩、白块遮罩2、涂白（手绘）
+- 多选删除、手动排序、复制图片
 - 一键生成 PDF（JPEG 零损失直嵌 `/DCTDecode`，PNG/WebP 走 `/FlateDecode`）
 
 **抓取控制**
@@ -35,41 +33,6 @@ Android 图片抓取工具：从任意 App 的 HTTPS 流量中提取图片，支
 - 图片类型多选：JPG / PNG / WebP / GIF / HEIC / AVIF / BMP
 - 域名白名单 / 黑名单
 - 丢弃缩略图、按像素尺寸过滤
-
-## 2.3.0 修了什么
-
-**1. LSPosed 方式整体改成 VPN 方式**
-
-原实现依赖 LSPosed 注入目标进程 hook `SSL_read`/`SSL_write`（C++ inline hook）。
-现在这条链路全部移除，换成系统级 VPN + 内置 TLS 解密：
-
-```
-app/src/main/java/com/yg/capturejpg/vpn/
-├── VpnCaptureService.kt   前台服务 + VpnService.Builder + TUN 读写
-├── TunStack.kt            用户态 TCP 栈（握手/序号/重传/FIN/窗口）
-├── Ip.kt                  IPv4/TCP/UDP/ICMP 报文构造与校验和
-├── TunnelRelay.kt         每条连接：取 SNI → 解密 or 盲转发
-└── UdpForwarder.kt        DNS / UDP 转发，QUIC 拒绝降级
-```
-
-顺带移除了 `app/src/main/cpp`（SSL hook）、`app/libs/api-82.jar`（Xposed API）、
-`app/src/main/assets/xposed_init`、`build-native.sh` 与两个 `.so`。
-
-**2. MITM「只能抓到部分图片」的原因与修复**
-
-逐条对应旧代码的问题：
-
-| 原因 | 旧行为 | 现在 |
-|---|---|---|
-| 判定顺序 | 先看 URL 后缀 / Content-Type，最后才看 magic | magic 优先，无后缀图片不再漏抓 |
-| 只处理 GET+200+Content-Length | `Range`(206)、chunked、读到关闭 全部跳过且不转发完 | 三种 body 形式都完整搬运，转发永远写原始字节 |
-| 压缩响应 | 直接嗅探 gzip 流，永远不像图片 | 先按 `Content-Encoding` 解压再判定 |
-| 握一次手失败就永久拉黑 | `pinnedHosts` 一旦写入，该域名以后全漏 | 连续 3 次失败才直通，且按本次连接退化为盲转发 |
-| 落盘阻塞转发线程 | 大图写盘时后续响应排不上队 | 单线程队列异步落盘 |
-| 畸形图片 | 尺寸解析抛异常会中断整条连接 | 解析失败按「尺寸未知」放行 |
-
-核心判定与转发已抽成 `mitm/CapturePolicy.kt` + `mitm/MitmEngine.kt` + `mitm/HttpCodec.kt`，
-VPN 与代理两种方式共用同一份，行为一致。
 
 ## 构建
 
@@ -103,24 +66,29 @@ release 变体在 `keystore/keystore.properties` 缺失时回退到 debug 签名
 ```
 app/src/main/
 ├── java/com/yg/capturejpg/
-│   ├── core/                   设置、存储、PDF、图片编辑、特权
+│   ├── core/                   设置、存储、PDF、图片编辑、特权、系统代理恢复
 │   ├── mitm/                   代理服务器、证书签发、HTTP 编解码、抓取判定
-│   ├── vpn/                    VPN 服务 + 用户态 TCP/IP 栈 + 中继
 │   └── ui/                     Compose 界面
 └── assets/cert/                内置 CA 与叶子证书
 ```
 
 ## 技术要点
 
-**VPN 模式**
+**代理方式**
 
-- `VpnService.Builder` 下发 `10.66.66.2/32` + 默认路由，App 把自己 `addDisallowedApplication` 排除，
-  否则本进程的 socket 会再次进 TUN 造成死循环
-- TUN 里读到的是裸 IP 包，回包必须自己算对 IP/TCP/UDP 校验和，否则内核直接丢弃
-- 445/443 上的 TLS：先读 ClientHello 取 SNI，再用内置 CA 现场签一张对应域名的证书，
-  用 `SSLEngine` 在虚拟连接上做服务端握手 —— 不依赖 `SSLSocket`，因为这里根本没有 Socket
-- 序列号统一换算成「相对偏移」，32 位回绕、重传、乱序都在小整数区间内计算
-- UDP：DNS 转发到系统真实 DNS；QUIC 回 ICMP 端口不可达，促使 App 降级到可抓的 TCP
+- `ProxyServer` 接受 CONNECT，回 200 后按域名取 `CertAuthority.contextFor(host)` 现场签证书
+- 解密后的 HTTP 由 `MitmEngine` 处理：先 magic 嗅探，再按 Content-Encoding 解压，再判定
+- body 有三种形态（Content-Length / chunked / 读到关闭），转发永远写原始字节，
+  抓图只在旁路解码
+
+**系统代理**
+
+代理方式会改 `settings put global http_proxy 127.0.0.1:<port>`。这个设置持久化在
+Android settings 里，重启也不消失。`core/SystemProxy.kt` 会在设置前记录原始值并落盘标记：
+
+- 正常停止 / onDestroy / 划掉任务卡 / 杀进程（root 侧看门狗）都会还原
+- 下次启动时如果发现上次标记还在，也会还原
+- 界面上有「修复系统代理」一键入口
 
 **证书**
 
@@ -135,10 +103,9 @@ JPEG 用 `/DCTDecode` 原始字节直嵌，零损失、不重新编码；PNG/Web
 
 ## 已知限制
 
-- VPN 模式抓不到使用 QUIC 且拒绝降级的流量（UDP 上的加密内容无法解密）
-- 使用自签名 + 双向校验（mTLS）或做了证书 pinning 的 App 只能直通，抓不到图
-- 代理方式仍只处理 HTTP/1.1
-- VPN 与其它 VPN 类应用互斥（系统只允许一个活动 VPN）
+- 代理方式只处理 HTTP/1.1
+- 证书固定 / 双向校验（mTLS）的 App 在代理方式下会直通或失败（会漏抓）
+- 需要 root 才能自动写系统代理；没有 root 时可手动在 Wi-Fi 设置里配代理
 
 ## 许可
 

@@ -181,7 +181,7 @@ object CapturePolicy {
     private var savedCount = 0
     private var savedBytes = 0L
 
-    /** 全局抓取计数（VPN 与代理共用） */
+    /** 全局抓取计数 */
     fun stats(): Pair<Int, Long> = synchronized(this) { savedCount to savedBytes }
 
     fun resetStats() = synchronized(this) {

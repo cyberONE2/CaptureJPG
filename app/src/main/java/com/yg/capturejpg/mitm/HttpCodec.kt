@@ -7,7 +7,6 @@ import java.io.InputStream
  *
  * 三种抓包链路都用同一套 HTTP 解析：
  * - MITM 代理：TLS 解密后的 `SSLSocket.inputStream`
- * - VPN 模式：虚拟 TCP 连接上 TLS 引擎解出来的明文
  * - 明文 HTTP：普通 socket 流
  */
 interface ByteSource {

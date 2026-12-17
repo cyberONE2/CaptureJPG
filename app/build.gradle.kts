@@ -28,8 +28,8 @@ android {
         // 这两个 keep 配置文件已删除（早期版本遗留）。
         minSdk = 26
         targetSdk = 34
-        versionCode = 51
-        versionName = "2.3.2"
+        versionCode = 52
+        versionName = "2.4.0"
     }
 
     signingConfigs {
@@ -93,8 +93,7 @@ android {
         // 不用 aidl 编译：AGP 自带的 aidl 是 x86_64，arm64 主机跑不起来。
         // 本应用已不使用 AIDL（Shizuku 相关实现已移除）。
     }
-    // 2.3.0 起不再包含 native 代码：LSPosed 的 SSL hook 已移除，
-    // VPN 模式完全用 Kotlin 实现（tun2socks + SSLEngine 解密）。
+    // 不再包含 native 代码：LSPosed 的 SSL hook 已移除，代理模式完全用 Kotlin 实现。
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
     }

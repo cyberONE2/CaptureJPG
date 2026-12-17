@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,9 +70,15 @@ private val BOX_DEFAULT = Rect(0f, 2f / 3f, 1f, 1f)
 fun ImageEditorDialog(
     file: File,
     onDismiss: () -> Unit,
-    onDone: (ops: List<ImageEditor.Op>) -> Unit
+    onDone: (ops: List<ImageEditor.Op>) -> Unit,
+    /** 只显示「裁剪」一种工具（批量裁剪用） */
+    cropOnly: Boolean = false,
+    /** 顶部标题（批量操作时显示「批量裁剪 · N 张」） */
+    title: String? = null
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var mode by remember { mutableStateOf(EditorMode.CROP) }
+    LaunchedEffect(cropOnly) { if (cropOnly) mode = EditorMode.CROP }
 
     var cropRect by remember { mutableStateOf(CROP_DEFAULT) }
     var boxRect by remember { mutableStateOf(BOX_DEFAULT) }
@@ -102,7 +109,8 @@ fun ImageEditorDialog(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    when (mode) {
+                    if (title != null) title
+                    else when (mode) {
                         EditorMode.CROP -> "裁剪"
                         EditorMode.MASK_DRAG -> "白块遮罩（涂抹）"
                         EditorMode.MASK_BOX -> "白块遮罩2（可拖动调整）"
@@ -332,12 +340,16 @@ fun ImageEditorDialog(
                 }
             }
 
-            // 工具选择
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ToolChip("裁剪", mode == EditorMode.CROP, Modifier.weight(1f)) { mode = EditorMode.CROP }
-                ToolChip("白块遮罩", mode == EditorMode.MASK_DRAG, Modifier.weight(1f)) { mode = EditorMode.MASK_DRAG }
-                ToolChip("白块遮罩2", mode == EditorMode.MASK_BOX, Modifier.weight(1f)) { mode = EditorMode.MASK_BOX }
-                ToolChip("涂白", mode == EditorMode.DOODLE, Modifier.weight(1f)) { mode = EditorMode.DOODLE }
+            // 工具选择（批量裁剪只保留裁剪）
+            if (!cropOnly) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ToolChip("裁剪", mode == EditorMode.CROP, Modifier.weight(1f)) { mode = EditorMode.CROP }
+                    ToolChip("白块遮罩", mode == EditorMode.MASK_DRAG, Modifier.weight(1f)) { mode = EditorMode.MASK_DRAG }
+                    ToolChip("白块遮罩2", mode == EditorMode.MASK_BOX, Modifier.weight(1f)) { mode = EditorMode.MASK_BOX }
+                    ToolChip("涂白", mode == EditorMode.DOODLE, Modifier.weight(1f)) { mode = EditorMode.DOODLE }
+                }
+            } else {
+                ToolChip("裁剪", true, Modifier.fillMaxWidth()) { mode = EditorMode.CROP }
             }
 
             Text(
@@ -418,7 +430,12 @@ fun ImageEditorDialog(
                             )
                         }
 
-                        if (ops.isEmpty()) onDismiss() else onDone(ops)
+                        if (ops.isEmpty()) {
+                            // 没有可应用的修改：给出提示，不直接关掉（批量裁剪时尤其容易误触）
+                            android.widget.Toast.makeText(
+                                ctx, "还没有改动：请先拖出要保留的区域", android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        } else onDone(ops)
                     },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))

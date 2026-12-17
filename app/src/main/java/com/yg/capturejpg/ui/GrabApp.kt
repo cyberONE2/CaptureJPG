@@ -105,8 +105,6 @@ import com.yg.capturejpg.core.SaveFormat
 import com.yg.capturejpg.core.Storage
 import com.yg.capturejpg.core.XkwShot
 import com.yg.capturejpg.mitm.CertSetup
-import com.yg.capturejpg.vpn.VpnCaptureService
-import android.net.VpnService
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -143,7 +141,6 @@ fun GrabApp(
     onOpenTarget: () -> Unit,
     onRequestAllFiles: () -> Unit,
     onHasAllFiles: () -> Boolean,
-    onRequestVpn: () -> Unit,
     onFixProxy: () -> Unit
 ) {
     GrabTheme {
@@ -187,7 +184,7 @@ fun GrabApp(
                     when (page) {
                         0 -> CaptureScreen(
                             onStart, onStop, onRequestOverlay, onRefreshPriv, onOpenTarget,
-                            onRequestAllFiles, onHasAllFiles, onRequestVpn, onFixProxy
+                            onRequestAllFiles, onHasAllFiles, onFixProxy
                         )
                         1 -> PreviewScreen()
                         2 -> ExportScreen(ctx, onReadClipboard, onBuildPdf, onSharePdf, onClearAll)
@@ -210,7 +207,6 @@ private fun CaptureScreen(
     onOpenTarget: () -> Unit,
     onRequestAllFiles: () -> Unit,
     onHasAllFiles: () -> Boolean,
-    onRequestVpn: () -> Unit,
     onFixProxy: () -> Unit
 ) {
     // 首次进入时把启动断点日志并入运行日志（只做一次）
@@ -306,77 +302,6 @@ private fun CaptureScreen(
                     }
                 }
 
-                if (settings.captureMode == CaptureMode.VPN) {
-                    // ---- VPN 授权状态 ----
-                    val ctx = LocalContext.current
-                    val hasVpnPermission = remember { mutableStateOf(false) }
-                    LaunchedEffect(Unit) {
-                        hasVpnPermission.value =
-                            VpnService.prepare(ctx) == null
-                    }
-                    val settings2 = Prefs.settings.value
-
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF0F172A))
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            if (hasVpnPermission.value) "● VPN 已授权" else "● 还没有 VPN 授权",
-                            color = if (hasVpnPermission.value) Color(0xFF4ADE80) else Color(0xFFF59E0B),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = onRequestVpn) {
-                            Text(
-                                if (hasVpnPermission.value) "重新授权" else "去授权",
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-
-                    Text(
-                        "开始抓包时系统会弹一次「VPN 连接请求」，允许后全部流量走本地隧道，" +
-                            "不需要 root、不需要装证书到系统、不需要重启目标应用。",
-                        color = Color(0xFF64748B),
-                        fontSize = 10.sp
-                    )
-
-                    OutlinedTextField(
-                        value = settings2.vpnApps,
-                        onValueChange = { v -> Prefs.update { it.copy(vpnApps = v) } },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("只抓这些应用（包名，逗号分隔；留空 = 全部）", fontSize = 11.sp) },
-                        placeholder = { Text("com.xingin.xhs, com.zhihu.android", fontSize = 11.sp) },
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
-                        shape = RoundedCornerShape(8.dp)
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                VpnCaptureService.stop(ctx)
-                                Toast.makeText(ctx, "VPN 已断开", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("断开 VPN", fontSize = 12.sp) }
-                        OutlinedButton(
-                            onClick = {
-                                val d = com.yg.capturejpg.vpn.VpnCaptureService.lastError
-                                Toast.makeText(
-                                    ctx,
-                                    if (d.isBlank()) "当前无错误" else d,
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("最近错误", fontSize = 12.sp) }
-                    }
-                }
             }
         }
 
@@ -522,9 +447,7 @@ private fun CaptureScreen(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                if (running) "停止抓包"
-                else if (settings.captureMode == CaptureMode.VPN) "开始抓包（启用 VPN）"
-                else "开始抓包并启动应用",
+                if (running) "停止抓包" else "开始抓包并启动应用",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -646,15 +569,8 @@ private fun CaptureScreen(
                 InfoRow("最小体积", "${settings.minSizeKb} KB")
                 InfoRow("抓取目标应用范围", settings.hostFilter.label)
                 InfoRow("图片类型", settings.enabledTypes.sortedBy { it.ordinal }.joinToString("/") { it.label })
-                if (settings.captureMode == CaptureMode.VPN) {
-                    InfoRow("隧道", "10.66.66.2/32 · MTU 1500")
-                    InfoRow("解密", "内置 CA（仅本隧道生效）")
-                    InfoRow("DNS", "经隧道转发到系统 DNS")
-                    InfoRow("应用范围", settings.vpnApps.ifBlank { "全部应用" })
-                } else {
-                    InfoRow("端口", "127.0.0.1:${settings.proxyPort}")
-                    InfoRow("HTTPS", if (settings.captureHttps) "解密抓取" else "仅隧道")
-                }
+                InfoRow("端口", "127.0.0.1:${settings.proxyPort}")
+                InfoRow("HTTPS", if (settings.captureHttps) "解密抓取" else "仅隧道")
             }
         }
 
@@ -858,26 +774,53 @@ private fun FileListDialog(onClose: () -> Unit) {
 
 /* ==================== 预览页 ==================== */
 
+/**
+ * 预览页。
+ *
+ * 多选交互：
+ * - 每张图右上角**常驻**一个勾选框，点一下即选中，不需要先进入「多选模式」
+ * - 只要选中了至少一张，顶部就切换成操作栏：
+ *   删除 / 批量裁剪 / 批量编辑 / 全选 / 取消
+ * - 未选中任何图时，顶部显示总张数、切换列数
+ *
+ * 批量操作按固定顺序（列表顺序）逐张处理，界面上显示进度；
+ * 裁剪/遮罩/涂鸦的操作坐标都是 0~1 的比例，所以同一组操作可以套用到不同尺寸的图片。
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PreviewScreen() {
     val shots by App.state.shots.collectAsState()
     val settings by Prefs.settings.collectAsState()
     val columns = settings.previewColumns
+    val scope = rememberCoroutineScope()
     var viewerIndex by remember { mutableIntStateOf(-1) }
 
-    // 多选模式
-    var selecting by remember { mutableStateOf(false) }
+    // 选中的文件名集合；非空即视为「多选状态」
     val selected = remember { mutableStateListOf<String>() }
+    val selecting = selected.isNotEmpty()
+
     // 移动排序模式：movingName 为当前被移动的那张
     var movingName by remember { mutableStateOf<String?>(null) }
     var showLongPressMenu by remember { mutableStateOf<Int?>(null) }
     var editing by remember { mutableStateOf<XkwShot?>(null) }
 
+    // 批量操作：待处理的文件名 + 是否只做裁剪
+    var batchTargets by remember { mutableStateOf<List<String>>(emptyList()) }
+    var batchCropOnly by remember { mutableStateOf(false) }
+
+    // 进度：null = 没有在跑；Pair(已完成, 总数)
+    var batchProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var batchResult by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     fun exitSelect() {
-        selecting = false
         selected.clear()
+        movingName = null
+    }
+
+    // 选中的文件可能被删除或重排序，及时剔除不存在的
+    LaunchedEffect(shots) {
+        val names = shots.map { it.file.name }.toSet()
+        selected.retainAll { it in names }
     }
 
     if (shots.isEmpty()) {
@@ -893,6 +836,11 @@ private fun PreviewScreen() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             when {
+                movingName != null -> {
+                    Text("移动排序中", color = Color(0xFFF59E0B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { movingName = null }) { Text("完成", color = Color(0xFF4ADE80), fontSize = 12.sp) }
+                }
                 selecting -> {
                     Text(
                         "已选 ${selected.size} / ${shots.size}",
@@ -906,22 +854,7 @@ private fun PreviewScreen() {
                             selected.addAll(shots.map { it.file.name })
                         }
                     }) { Text(if (selected.size == shots.size) "全不选" else "全选", fontSize = 12.sp) }
-                    TextButton(
-                        onClick = {
-                            if (selected.isEmpty()) return@TextButton
-                            val n = Storage.deleteMany(selected.toList())
-                            App.state.setShots(Storage.all())
-                            App.state.appendLog("多选删除 $n 张")
-                            exitSelect()
-                        },
-                        enabled = selected.isNotEmpty()
-                    ) { Text("删除(${selected.size})", color = Color(0xFFF87171), fontSize = 12.sp) }
                     TextButton(onClick = { exitSelect() }) { Text("取消", fontSize = 12.sp) }
-                }
-                movingName != null -> {
-                    Text("移动排序中", color = Color(0xFFF59E0B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { movingName = null }) { Text("完成", color = Color(0xFF4ADE80), fontSize = 12.sp) }
                 }
                 else -> {
                     Text(
@@ -934,18 +867,56 @@ private fun PreviewScreen() {
                     }) {
                         Text(if (columns == 2) "三列" else "两列", fontSize = 12.sp)
                     }
-                    TextButton(onClick = { selecting = true; selected.clear() }) {
-                        Text("多选", fontSize = 12.sp)
-                    }
                 }
             }
         }
 
+        // 多选状态：操作栏（删除 / 批量裁剪 / 批量编辑）
+        if (selecting) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = {
+                        val names = selected.toList()
+                        val n = Storage.deleteMany(names)
+                        App.state.setShots(Storage.all())
+                        App.state.appendLog("多选删除 $n 张")
+                        exitSelect()
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                ) { Text("删除", fontSize = 13.sp) }
+
+                OutlinedButton(
+                    onClick = {
+                        batchTargets = selected.toList()
+                        batchCropOnly = true
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                ) { Text("批量裁剪", fontSize = 13.sp) }
+
+                OutlinedButton(
+                    onClick = {
+                        batchTargets = selected.toList()
+                        batchCropOnly = false
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                ) { Text("批量编辑", fontSize = 13.sp) }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+
         Text(
             when {
-                selecting -> "点击图片勾选 / 取消，选中后点右上角「删除」"
+                selecting -> "点右上角勾选框可继续增删；批量操作按同样的比例套用到已选的 ${selected.size} 张"
                 movingName != null -> "点目标位置的图片，就把这一张移过去；PDF 按这个顺序生成"
-                else -> "长按图片可多选或调整顺序"
+                else -> "点右上角勾选框可多选；长按图片可调整顺序或复制"
             },
             color = Color(0xFF64748B),
             fontSize = 11.sp,
@@ -1006,18 +977,21 @@ private fun PreviewScreen() {
                             .padding(horizontal = 4.dp, vertical = 1.dp)
                     )
 
-                    if (selecting) {
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(4.dp)
-                                .size(20.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSel) Accent else Color(0x66000000)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isSel) Text("✓", color = Color(0xFF0B1220), fontSize = 12.sp)
-                        }
+                    // 右上角常驻多选框：点它直接选中/取消，不进入大图
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(if (isSel) Accent else Color(0x66000000))
+                            .clickable {
+                                if (isSel) selected.remove(s.file.name)
+                                else selected.add(s.file.name)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSel) Text("✓", color = Color(0xFF0B1220), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
 
                     if (isMoving) {
@@ -1050,10 +1024,8 @@ private fun PreviewScreen() {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("第 ${idx + 1} 张", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    MenuRow("多选", "勾选多张后批量删除") {
-                        selecting = true
-                        selected.clear()
-                        selected.add(s.file.name)
+                    MenuRow("多选", "勾选多张后批量删除 / 裁剪 / 编辑") {
+                        if (!selected.contains(s.file.name)) selected.add(s.file.name)
                         showLongPressMenu = null
                     }
                     MenuRow("调整顺序", "点目标位置把它移过去") {
@@ -1080,6 +1052,7 @@ private fun PreviewScreen() {
                     }
                     MenuRow("删除这张", "", danger = true) {
                         Storage.delete(s)
+                        selected.remove(s.file.name)
                         App.state.setShots(Storage.all())
                         showLongPressMenu = null
                     }
@@ -1094,7 +1067,7 @@ private fun PreviewScreen() {
         }
     }
 
-    // 图片编辑器
+    // 单张图片编辑器
     editing?.let { target ->
         ImageEditorDialog(
             file = target.file,
@@ -1111,6 +1084,100 @@ private fun PreviewScreen() {
                 editing = null
             }
         )
+    }
+
+    // 批量裁剪 / 批量编辑：用第一张已选图作为预览，操作按比例套用到全部已选图
+    if (batchTargets.isNotEmpty()) {
+        val first = shots.firstOrNull { it.file.name == batchTargets.first() }
+            ?: shots.firstOrNull { batchTargets.contains(it.file.name) }
+        if (first == null) {
+            batchTargets = emptyList()
+        } else {
+            ImageEditorDialog(
+                file = first.file,
+                cropOnly = batchCropOnly,
+                title = (if (batchCropOnly) "批量裁剪" else "批量编辑") + " · ${batchTargets.size} 张",
+                onDismiss = { batchTargets = emptyList() },
+                onDone = { ops ->
+                    val targets = batchTargets
+                    batchTargets = emptyList()
+                    if (ops.isEmpty() || targets.isEmpty()) return@ImageEditorDialog
+
+                    // 按当前列表顺序处理；进度在界面上逐张刷新
+                    scope.launch {
+                        val ordered = App.state.shots.value.filter { targets.contains(it.file.name) }
+                        val total = ordered.size
+                        var okCount = 0
+                        batchProgress = 0 to total
+                        for ((i, shot) in ordered.withIndex()) {
+                            val ext = shot.file.extension.ifBlank { "jpg" }
+                            val tmp = File(App.self.cacheDir, "batch_${System.currentTimeMillis()}_${i}.$ext")
+                            tmp.parentFile?.mkdirs()
+                            val ok = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                val applied = runCatching { ImageEditor.apply(shot.file, tmp, ops) }.getOrDefault(false)
+                                val replaced = applied && runCatching { Storage.replaceContent(shot, tmp) }.getOrDefault(false)
+                                runCatching { tmp.delete() }
+                                replaced
+                            }
+                            if (ok) okCount++
+                            batchProgress = (i + 1) to total
+                        }
+                        batchProgress = null
+                        App.state.setShots(Storage.all())
+                        App.state.appendLog(
+                            (if (batchCropOnly) "批量裁剪" else "批量编辑") + "完成 $okCount/$total 张"
+                        )
+                        batchResult = okCount to total
+                        exitSelect()
+                    }
+                }
+            )
+        }
+    }
+
+    // 进度对话框
+    batchProgress?.let { (done, total) ->
+        Dialog(onDismissRequest = {}) {
+            Column(
+                Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CardBg)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    if (batchCropOnly) "正在批量裁剪…" else "正在批量编辑…",
+                    color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp
+                )
+                Text("$done / $total", color = Accent, fontSize = 14.sp)
+            }
+        }
+    }
+
+    // 结果对话框
+    batchResult?.let { (okCount, total) ->
+        val label = if (batchCropOnly) "批量裁剪" else "批量编辑"
+        Dialog(onDismissRequest = { batchResult = null }) {
+            Column(
+                Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CardBg)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("$label 完成", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    if (okCount == total) "已处理 $okCount 张图片"
+                    else "成功 $okCount 张，失败 ${total - okCount} 张（可能图片过大或已损坏）",
+                    color = if (okCount == total) Color(0xFF4ADE80) else Color(0xFFF59E0B),
+                    fontSize = 13.sp
+                )
+                Button(
+                    onClick = { batchResult = null },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("好", fontSize = 13.sp) }
+            }
+        }
     }
 
     if (viewerIndex in shots.indices && !selecting && movingName == null) {
@@ -1787,79 +1854,50 @@ private fun SettingsScreen(onRequestAllFiles: () -> Unit) {
         SwitchRow("丢弃缩略图/图标", "按路径关键字过滤 logo、icon、banner 等", s.skipThumbs) { v ->
             Prefs.update { it.copy(skipThumbs = v) }
         }
-        if (s.captureMode == CaptureMode.VPN) {
-            SectionTitle("VPN")
-            Text(
-                "开启后系统流量全部走本地隧道：HTTPS 用内置 CA 解密抓图，" +
-                    "每组连接都独立处理，某个应用固定证书只影响它自己。",
-                color = Color(0xFF64748B),
-                fontSize = 11.sp
-            )
-            OutlinedTextField(
-                value = s.vpnApps,
-                onValueChange = { v -> Prefs.update { it.copy(vpnApps = v.trim()) } },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("只抓这些应用（包名，逗号分隔；留空 = 全部）", fontSize = 12.sp) },
-                placeholder = { Text("com.xingin.xhs", fontSize = 12.sp) },
-                shape = RoundedCornerShape(10.dp)
-            )
-            Text(
-                "已加入直通（不解密）的域名：${s.pinnedHosts.ifBlank { "无" }}",
-                color = Color(0xFF64748B),
-                fontSize = 11.sp
-            )
-            if (s.pinnedHosts.isNotBlank()) {
-                OutlinedButton(
-                    onClick = { Prefs.update { it.copy(pinnedHosts = "") } },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("清空直通名单", fontSize = 12.sp) }
-            }
-        } else {
-            SectionTitle("系统代理")
-            val curProxy = remember { mutableStateOf("") }
-            LaunchedEffect(Unit) {
-                curProxy.value = runCatching { com.yg.capturejpg.core.SystemProxy.currentValue() }.getOrDefault("")
-            }
-            Text(
-                "当前系统代理：${curProxy.value.trim().ifBlank { "（无）" }}",
-                color = Color(0xFF94A3B8),
-                fontSize = 12.sp
-            )
-            Text(
-                "代理方式会改 global http_proxy。正常情况下停止抓包会还原；" +
-                    "如果进程被划掉导致某几个 App 不能联网，点下面一键清除。",
-                color = Color(0xFF64748B),
-                fontSize = 11.sp
-            )
-            OutlinedButton(
-                onClick = {
-                    runCatching { com.yg.capturejpg.core.SystemProxy.forceClear() }
-                    curProxy.value = runCatching {
-                        com.yg.capturejpg.core.SystemProxy.currentValue()
-                    }.getOrDefault("")
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("清除残留的系统代理", fontSize = 12.sp) }
-            SwitchRow("解密 HTTPS", "需要先点上面的「装证书」或本页底部按钮", s.captureHttps) { v ->
-                Prefs.update { it.copy(captureHttps = v) }
-            }
-            SwitchRow("自动设置系统代理", "需要 root", s.useSystemProxy) { v ->
-                Prefs.update { it.copy(useSystemProxy = v) }
-            }
-
-            Text("代理端口", color = Soft, fontSize = 12.sp)
-            OutlinedTextField(
-                value = s.proxyPort.toString(),
-                onValueChange = { v -> v.filter { it.isDigit() }.take(5).toIntOrNull()
-                    ?.takeIf { it in 1024..65535 }
-                    ?.let { p -> Prefs.update { it.copy(proxyPort = p) } } },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                suffix = { Text("端口", color = Soft, fontSize = 12.sp) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                shape = RoundedCornerShape(10.dp)
-            )
+        SectionTitle("系统代理")
+        val curProxy = remember { mutableStateOf("") }
+        LaunchedEffect(Unit) {
+            curProxy.value = runCatching { com.yg.capturejpg.core.SystemProxy.currentValue() }.getOrDefault("")
         }
+        Text(
+            "当前系统代理：${curProxy.value.trim().ifBlank { "（无）" }}",
+            color = Color(0xFF94A3B8),
+            fontSize = 12.sp
+        )
+        Text(
+            "代理方式会改 global http_proxy。正常情况下停止抓包会还原；" +
+                "如果进程被划掉导致某几个 App 不能联网，点下面一键清除。",
+            color = Color(0xFF64748B),
+            fontSize = 11.sp
+        )
+        OutlinedButton(
+            onClick = {
+                runCatching { com.yg.capturejpg.core.SystemProxy.forceClear() }
+                curProxy.value = runCatching {
+                    com.yg.capturejpg.core.SystemProxy.currentValue()
+                }.getOrDefault("")
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("清除残留的系统代理", fontSize = 12.sp) }
+        SwitchRow("解密 HTTPS", "需要先点上面的「装证书」或本页底部按钮", s.captureHttps) { v ->
+            Prefs.update { it.copy(captureHttps = v) }
+        }
+        SwitchRow("自动设置系统代理", "需要 root", s.useSystemProxy) { v ->
+            Prefs.update { it.copy(useSystemProxy = v) }
+        }
+
+        Text("代理端口", color = Soft, fontSize = 12.sp)
+        OutlinedTextField(
+            value = s.proxyPort.toString(),
+            onValueChange = { v -> v.filter { it.isDigit() }.take(5).toIntOrNull()
+                ?.takeIf { it in 1024..65535 }
+                ?.let { p -> Prefs.update { it.copy(proxyPort = p) } } },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            suffix = { Text("端口", color = Soft, fontSize = 12.sp) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            shape = RoundedCornerShape(10.dp)
+        )
 
         SectionTitle("目标应用")
         Text(

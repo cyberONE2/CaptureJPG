@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import com.yg.capturejpg.core.CaptureMode
 import com.yg.capturejpg.core.Prefs
 import com.yg.capturejpg.core.PrivilegeManager
 import com.yg.capturejpg.core.Storage
@@ -18,7 +17,6 @@ import com.yg.capturejpg.mitm.CertSetup
 import com.yg.capturejpg.mitm.ProxyServer
 import com.yg.capturejpg.ui.MainActivity
 import com.yg.capturejpg.ui.OverlayController
-import com.yg.capturejpg.vpn.VpnCaptureService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,11 +26,7 @@ import kotlinx.coroutines.launch
 /**
  * 抓包控制服务。
  *
- * 两种模式的启动/停止都由这里统一收口：
- * - **VPN 方式**：转给 [VpnCaptureService]（真正干活的是它）
- * - **代理方式**：在这里起 [ProxyServer]，可选设系统代理、装 CA
- *
- * 悬浮窗与统计两边共用。
+ * 抓包控制服务：在这里起 [ProxyServer]，可选设系统代理、装 CA。
  */
 class GrabService : Service() {
 
@@ -50,19 +44,12 @@ class GrabService : Service() {
         @Volatile var proxyRunning = false
             private set
 
-        /** 统一入口：按当前模式决定启哪个服务 */
         fun start(ctx: Context) {
-            val mode = Prefs.settings.value.captureMode
-            if (mode == CaptureMode.VPN) {
-                VpnCaptureService.start(ctx)
-                return
-            }
             val i = Intent(ctx, GrabService::class.java).setAction(ACTION_START)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
         fun stop(ctx: Context) {
-            VpnCaptureService.stop(ctx)
             val i = Intent(ctx, GrabService::class.java).setAction(ACTION_STOP)
             runCatching { ctx.startService(i) }
         }
@@ -106,14 +93,6 @@ class GrabService : Service() {
 
     private fun startAll() {
         val settings = Prefs.settings.value
-        // VPN 模式完全由 VpnCaptureService 负责（含悬浮窗），这里什么都不做。
-        // 不要再 attachOverlay 后 stopSelf：onDestroy 会把悬浮窗一起收掉。
-        if (settings.captureMode == CaptureMode.VPN) {
-            App.state.appendLog("VPN 模式由 VPN 服务接管")
-            stopSelf()
-            return
-        }
-
         startForeground(NOTI_ID, buildNotification("正在启动代理…"))
         App.state.resetStats()
 

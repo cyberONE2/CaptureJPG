@@ -5,7 +5,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 
 /**
- * 解密后的 HTTP 转发 + 抓图引擎。VPN 模式与 MITM 代理共用这一份，行为一致。
+ * 解密后的 HTTP 转发 + 抓图引擎。
  *
  * 旧 MITM 实现（ProxyServer.forwardAndCapture）为什么只抓到一部分图：
  *

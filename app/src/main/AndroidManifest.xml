@@ -16,9 +16,6 @@
         android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
-    <!-- VPN 模式：自己起 VpnService，需要绑定自己的 VPN 服务（签名级权限，自动授予） -->
-    <uses-permission android:name="android.permission.BIND_VPN_SERVICE"
-        tools:ignore="ProtectedPermissions" />
 
     <queries>
         <intent>
@@ -58,17 +55,6 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- VPN 抓包服务：由 GrabService / 界面请求 VpnService.prepare() 后启动 -->
-        <service
-            android:name=".vpn.VpnCaptureService"
-            android:exported="false"
-            android:permission="android.permission.BIND_VPN_SERVICE"
-            android:foregroundServiceType="dataSync">
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
-        </service>
-
         <provider
             android:name=".EarlyInit"
             android:authorities="${applicationId}.early-init"
@@ -86,8 +72,7 @@
         </provider>
 
         <!--
-            LSPosed 模块声明已移除：2.3.0 起抓包方式改为
-            「VPN 方式（内置 tun2socks + 内置 CA）」与「代理方式（MITM）」，
+            LSPosed 模块声明已移除：抓包方式改为「代理方式（MITM）」，
             不再需要 Xposed 框架注入目标进程。
         -->
     </application>

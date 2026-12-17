@@ -15,10 +15,6 @@ enum class SaveFormat(val label: String) {
 
 /** 抓包方式 */
 enum class CaptureMode(val label: String, val desc: String) {
-    VPN(
-        "VPN 方式",
-        "系统级 VPN 接管流量，内置 CA 解密 HTTPS 后抓图。只需授权一次 VPN，不需要 root / LSPosed。"
-    ),
     PROXY(
         "代理方式（MITM）",
         "起本地代理 + 设系统代理，抓 HTTP/1.1 与常规 HTTPS。需 root 自动设代理（或手动配置）。"
@@ -52,7 +48,7 @@ enum class PdfPageMode(val label: String) {
 
 data class Settings(
     // 抓包方式
-    val captureMode: CaptureMode = CaptureMode.VPN,
+    val captureMode: CaptureMode = CaptureMode.PROXY,
     /** 旧版 LSPosed 模式的注入列表（仅用于迁移提示，功能已移除） */
     val lspTargets: String = "",
     val lspWriteToDisk: Boolean = true,
@@ -73,9 +69,6 @@ data class Settings(
     val autoLaunchTarget: Boolean = true,
     /** 保存根目录（相对外部存储根），默认 Download/JPGGrab */
     val saveDir: String = "Download/JPGGrab",
-    // VPN
-    /** VPN 模式下是否只抓指定应用的流量（填包名，逗号分隔；空 = 全部应用） */
-    val vpnApps: String = "",
     // 代理
     val proxyPort: Int = 8899,
     val useSystemProxy: Boolean = true,
@@ -129,7 +122,6 @@ object Prefs {
         val d = Settings()
         return Settings(
             captureMode = enumOf(sp.getString("captureMode", null), d.captureMode),
-            vpnApps = sp.getString("vpnApps", d.vpnApps) ?: d.vpnApps,
             lspTargets = sp.getString("lspTargets", d.lspTargets) ?: d.lspTargets,
             lspWriteToDisk = sp.getBoolean("lspWriteToDisk", d.lspWriteToDisk),
             captureEnabled = sp.getBoolean("captureEnabled", d.captureEnabled),
@@ -166,7 +158,6 @@ object Prefs {
     private fun persist(s: Settings) {
         sp.edit()
             .putString("captureMode", s.captureMode.name)
-            .putString("vpnApps", s.vpnApps)
             .putString("lspTargets", s.lspTargets)
             .putBoolean("lspWriteToDisk", s.lspWriteToDisk)
             .putBoolean("captureEnabled", s.captureEnabled)

@@ -16,8 +16,7 @@
 # 应用自身（含 Compose UI、反射、JNI 回调）
 -keep class com.yg.capturejpg.** { *; }
 
-# VPN 抓包栈：TunStack / Ip / UdpForwarder 之间有大量内部调用与反射式回调
--keep class com.yg.capturejpg.vpn.** { *; }
+# 抓包引擎（MITM 代理）：HTTP 编解码、证书签发、抓取判定
 -keep class com.yg.capturejpg.mitm.** { *; }
 
 # 保留带 native 方法的类名（备用，当前版本不含 native 代码）
