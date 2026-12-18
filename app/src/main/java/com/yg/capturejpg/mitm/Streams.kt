@@ -13,7 +13,9 @@ interface ByteSink {
 // ---------------- Socket ----------------
 
 class SocketSource(private val sock: Socket) : ByteSource {
-    private val ins: InputStream = sock.getInputStream()
+    // 加一层缓冲：HTTP 头 / chunk size 行是逐字节读的，
+    // 直接走 SSLSocket 的话每个字节一次 native 调用，图片多时明显拖慢。
+    private val ins: InputStream = sock.getInputStream().buffered(16 * 1024)
     override fun read(buf: ByteArray, off: Int, len: Int): Int = ins.read(buf, off, len)
 }
 

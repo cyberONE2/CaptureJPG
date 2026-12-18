@@ -72,17 +72,33 @@ class MitmEngine(
             if (head.startLine.isEmpty()) break
 
             val method = head.method
-            // 请求体（GET 通常没有）
+            // 客户端带 Expect: 100-continue 时会先等 100 再发请求体；
+            // 这里必须先回 100，否则两边互等，直到 30 秒 socket 超时。
+            if ((head.h("Expect") ?: "").contains("100-continue", true)) {
+                val msg = "HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
+                clientOut.write(msg, 0, msg.size)
+                clientOut.flush()
+            }
+            // 请求体（GET 通常没有）。整个读进内存，因为上报给上游时要
+            // 重新成 Content-Length 形态（分块外壳已在 pumpBody 里去掉）。
             val reqBody = java.io.ByteArrayOutputStream()
+            var reqOverflow = false
             val reqEnd = HttpCodec.pumpBody(
                 src = src,
                 head = head,
                 methodOfRequest = method,
                 sink = null,
-                capture = { b, o, l -> if (reqBody.size() < 4 * 1024 * 1024) reqBody.write(b, o, l) }
+                capture = { b, o, l ->
+                    if (reqBody.size() + l <= 32 * 1024 * 1024) reqBody.write(b, o, l)
+                    else reqOverflow = true
+                }
             )
             if (reqEnd == BodyEnd.TRUNCATED) {
                 onLog("请求体不完整：${head.path.take(60)}")
+            }
+            if (reqOverflow) {
+                onLog("请求体超过 32MB，放弃转发：${head.path.take(60)}")
+                return
             }
 
             if (!exchange(head, reqBody.toByteArray(), method)) return
@@ -111,20 +127,43 @@ class MitmEngine(
 
         try {
             val upSink = SocketSink(remote)
-            val rebuilt = rebuildRequest(head)
+            val rebuilt = rebuildRequest(head, reqBody.size)
             upSink.write(rebuilt, 0, rebuilt.size)
             if (reqBody.isNotEmpty()) upSink.write(reqBody, 0, reqBody.size)
             upSink.flush()
 
             val upSrc = SocketSource(remote)
-            val respHead = HttpCodec.readHead(upSrc)
-            if (respHead == null || respHead.startLine.isEmpty()) {
+            val firstResp = HttpCodec.readHead(upSrc)
+            if (firstResp == null || firstResp.startLine.isEmpty()) {
                 onLog("$host 没有返回响应头")
                 return false
             }
+            var respHead: HttpHead = firstResp
+            // 1xx 中间响应（100 Continue / 103 Early Hints）原样转给客户端，
+            // 然后继续读真正的最终响应；否则会把 1xx 当成最终响应，造成后面报文错位。
+            while (respHead.statusCode in 100..199 && respHead.statusCode != 101) {
+                clientOut.write(respHead.raw, 0, respHead.raw.size)
+                clientOut.flush()
+                val next = HttpCodec.readHead(upSrc)
+                if (next == null || next.startLine.isEmpty()) {
+                    onLog("$host 1xx 之后没有最终响应")
+                    return false
+                }
+                respHead = next
+            }
 
-            // 响应头先原样写回，页面不必等图片下载完
-            clientOut.write(respHead.raw, 0, respHead.raw.size)
+            // body 靠「读到关闭」定界的响应（没有 Content-Length 也不是 chunked）：
+            // 必须告诉客户端 Connection: close，否则客户端会按 keep-alive 一直等下去。
+            val closeDelimited = respHead.expectsBody(method) &&
+                !respHead.chunked && respHead.contentLength < 0
+
+            if (closeDelimited) {
+                val closeHead = rebuildResponseHead(respHead, forceClose = true)
+                clientOut.write(closeHead, 0, closeHead.size)
+            } else {
+                // 响应头先原样写回，页面不必等图片下载完
+                clientOut.write(respHead.raw, 0, respHead.raw.size)
+            }
             clientOut.flush()
 
             val wantCapture = shouldSniff(head, respHead, s)
@@ -173,7 +212,7 @@ class MitmEngine(
             }
 
             if (end == BodyEnd.TRUNCATED) onLog("响应体被截断：${head.path.take(50)}")
-            return !respHead.connectionClose && end != BodyEnd.TRUNCATED
+            return !respHead.connectionClose && !closeDelimited && end != BodyEnd.TRUNCATED
         } catch (t: Throwable) {
             onLog("转发 $host${head.path.take(40)} 失败：${t.javaClass.simpleName} ${t.message ?: ""}")
             return false
@@ -212,7 +251,22 @@ class MitmEngine(
         return true
     }
 
-    private fun rebuildRequest(head: HttpHead): ByteArray {
+    /** 重建响应头：用于把「读到关闭」的响应显式标成 Connection: close */
+    private fun rebuildResponseHead(head: HttpHead, forceClose: Boolean): ByteArray {
+        val sb = StringBuilder()
+        sb.append(head.startLine).append("\r\n")
+        for ((k, v) in head.headers) {
+            if (forceClose && (k.equals("Connection", true) || k.equals("Keep-Alive", true))) {
+                continue
+            }
+            sb.append("$k: $v\r\n")
+        }
+        if (forceClose) sb.append("Connection: close\r\n")
+        sb.append("\r\n")
+        return sb.toString().toByteArray(Charsets.ISO_8859_1)
+    }
+
+    private fun rebuildRequest(head: HttpHead, bodyLen: Int): ByteArray {
         val sb = StringBuilder()
         val parts = head.startLine.split(' ')
         val method = parts.getOrElse(0) { "GET" }
@@ -228,11 +282,21 @@ class MitmEngine(
             when {
                 k.equals("Proxy-Connection", true) -> {}
                 k.equals("Proxy-Authorization", true) -> {}
-                k.equals("Host", true) -> { sb.append("Host: $host\r\n"); sawHost = true }
+                // 原样保留客户端发来的 Host（可能带非默认端口），
+                // 之前用去端口的主机名覆盖，非 443 的站点会拿到错误 Host 而失败
+                k.equals("Host", true) -> { sb.append("Host: $v\r\n"); sawHost = true }
+                // 请求体已经在本地去掉 chunk 外壳，下面会补 Content-Length
+                k.equals("Transfer-Encoding", true) -> {}
+                // 100 Continue 已经直接回给客户端了，不能再让服务器等一次
+                k.equals("Expect", true) -> {}
                 else -> sb.append("$k: $v\r\n")
             }
         }
-        if (!sawHost) sb.append("Host: $host\r\n")
+        if (!sawHost) {
+            val h = if (port == 80 || port == 443) host else "$host:$port"
+            sb.append("Host: $h\r\n")
+        }
+        if (head.chunked) sb.append("Content-Length: $bodyLen\r\n")
         sb.append("\r\n")
         return sb.toString().toByteArray(Charsets.ISO_8859_1)
     }

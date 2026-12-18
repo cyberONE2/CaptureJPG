@@ -2,7 +2,7 @@
 
 Android 图片抓取工具：从任意 App 的 HTTPS 流量中提取图片，支持预览、多选、批量裁剪/编辑、排序，一键合成无损 PDF。
 
-> 包名 `com.yg.capturejpg` · 应用名「应用抓包JPG」· 当前版本 2.4.1
+> 包名 `com.yg.capturejpg` · 应用名「应用抓包JPG」· 当前版本 2.4.2
 
 ## 功能
 

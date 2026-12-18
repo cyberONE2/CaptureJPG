@@ -197,12 +197,12 @@ object HttpCodec {
     ): BodyEnd {
         val buf = ByteArray(16 * 1024)
         while (true) {
-            val sizeLine = readLine(src, sink, 8 * 1024) ?: return BodyEnd.TRUNCATED
-            val size = sizeLine.substringBefore(';').trim().toIntOrNull(16)
+            val line = readLine(src, sink, 8 * 1024) ?: return BodyEnd.TRUNCATED
+            val size = line.substringBefore(';').trim().toIntOrNull(16)
                 ?: return BodyEnd.TRUNCATED
             if (size < 0) return BodyEnd.TRUNCATED
             if (size == 0) {
-                // trailer 直到空行
+                // trailer 直到空行；空行已经由 readLine 去掉行尾的 CR
                 while (true) {
                     val t = readLine(src, sink, 8 * 1024) ?: return BodyEnd.COMPLETE
                     if (t.isEmpty()) return BodyEnd.COMPLETE
@@ -217,14 +217,37 @@ object HttpCodec {
                 capture?.invoke(buf, 0, n)
                 remain -= n
             }
-            // 数据块后的 CRLF
-            val c1 = src.read(buf, 0, 2)
-            if (c1 <= 0) return BodyEnd.TRUNCATED
-            sink?.invoke(buf, 0, c1)
+            // 数据块后的 CRLF 必须**读满 2 字节并原样转发**。
+            // 之前只 read(buf,0,2) 一次：TLS / TCP 短读只回来 1 个字节时，
+            // 转发的 chunked 帧就少了 "\n"，客户端解出的图片是坏的 → 图片不显示；
+            // 同时抓图旁路拿到的是完整数据，于是表现为「能抓到、但 App 里图不显示」。
+            if (!readExact(src, sink, buf, 2)) return BodyEnd.TRUNCATED
         }
     }
 
-    /** 读一行（含行尾），原始字节同样转给 sink */
+    /** 精确读满 count 个字节，再一次性转发给 sink */
+    private fun readExact(
+        src: ByteSource,
+        sink: ((ByteArray, Int, Int) -> Unit)?,
+        buf: ByteArray,
+        count: Int
+    ): Boolean {
+        var got = 0
+        while (got < count) {
+            val n = src.read(buf, got, count - got)
+            if (n < 0) return false
+            if (n == 0) continue
+            got += n
+        }
+        sink?.invoke(buf, 0, got)
+        return true
+    }
+
+    /**
+     * 读一行（含行尾），原始字节同样转给 sink。
+     * 返回值不含行尾的 CR/LF —— 之前把 "\r" 留在返回值里，导致
+     * 「空行」判断永远为假，chunked 结束后的 trailer 会一直读到超时。
+     */
     fun readLine(
         src: ByteSource,
         sink: ((ByteArray, Int, Int) -> Unit)?,
@@ -235,11 +258,11 @@ object HttpCodec {
         var first = true
         while (true) {
             val n = src.read(b, 0, 1)
-            if (n < 0) return if (first) null else sb.toString()
+            if (n < 0) return if (first) null else sb.toString().trimEnd('\r')
             first = false
             val v = b[0].toInt() and 0xFF
             sink?.invoke(b, 0, 1)
-            if (v == '\n'.code) return sb.toString()
+            if (v == '\n'.code) return sb.toString().trimEnd('\r')
             sb.append(v.toChar())
             if (sb.length > maxLen) return sb.toString()
         }
